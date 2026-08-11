@@ -46,7 +46,7 @@ async def predict_single(
         
         if result.is_fraud:
             logger.warning(
-                f"🚨 FRAUD DETECTED | txn_id={result.transaction_id} | "
+                f"FRAUD DETECTED | txn_id={result.transaction_id} | "
                 f"score={result.ensemble_fraud_score} | level={result.risk_level}"
             )
         

@@ -156,6 +156,23 @@ python kafka/producer.py
 docker-compose -f docker/docker-compose.yml up --build
 ```
 
+### 6. Streamlit UI (optional)
+A Streamlit frontend is available as a thin HTTP client of the API — single-transaction
+predict/explain, CSV batch upload, a live Kafka feed dashboard, and model info.
+
+```bash
+pip install -r requirements-streamlit.txt
+streamlit run streamlit_app/Home.py
+# UI: http://localhost:8501
+```
+
+Or via Docker (starts alongside the rest of the stack):
+```bash
+docker-compose -f docker/docker-compose.yml up --build fraud-ui
+```
+
+> Screenshot: _TODO_
+
 ---
 
 ## 🔌 API Reference
@@ -250,11 +267,25 @@ fraud-detection-system/
 │   └── train_models.py            # Full training pipeline
 ├── tests/
 │   └── test_api.py                # 20 pytest tests
+├── streamlit_app/                 # Optional UI — HTTP client of the API
+│   ├── Home.py                    # Multipage app entry point
+│   ├── pages/
+│   │   ├── 1_Predict.py           # Single transaction -> /predict
+│   │   ├── 2_Explain.py           # Single transaction -> /explain (SHAP)
+│   │   ├── 3_Batch_Upload.py      # CSV upload -> /predict/batch
+│   │   ├── 4_Live_Kafka_Feed.py   # Live transactions/fraud-alerts dashboard
+│   │   └── 5_Model_Info.py        # Model weights & feature list
+│   ├── api_client.py              # httpx wrapper around the FastAPI endpoints
+│   ├── kafka_reader.py            # Background KafkaConsumer -> thread-safe queue
+│   ├── ui_helpers.py              # Shared transaction form + risk badge
+│   └── config.py                  # Streamlit-side settings (API URL, Kafka servers)
 ├── docker/
-│   ├── docker-compose.yml         # Kafka + API + Consumer
+│   ├── docker-compose.yml         # Kafka + API + Consumer + UI
 │   ├── Dockerfile                 # API container
-│   └── Dockerfile.consumer        # Consumer container
-└── requirements.txt
+│   ├── Dockerfile.consumer        # Consumer container
+│   └── Dockerfile.streamlit       # Streamlit UI container
+├── requirements.txt
+└── requirements-streamlit.txt     # streamlit, plotly (installed alongside requirements.txt)
 ```
 
 ---

@@ -1,0 +1,7 @@
+# Streamlit UI layer — installed alongside requirements.txt, not instead of it
+streamlit==1.38.0
+plotly==5.24.1
+httpx==0.27.2
+pandas==2.2.3
+pydantic-settings==2.5.2
+kafka-python-ng==2.2.2  # see note in requirements.txt — Python 3.12-compatible fork, same `import kafka` path

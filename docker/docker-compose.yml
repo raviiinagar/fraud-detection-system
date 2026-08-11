@@ -87,6 +87,20 @@ services:
       FRAUD_API_URL: http://fraud-api:8000/api/v1/predict
     restart: unless-stopped
 
+  # ── Streamlit UI (optional) ────────────────────────────────────────────────
+  fraud-ui:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.streamlit
+    container_name: fraud_ui
+    depends_on:
+      - fraud-api
+    environment:
+      FRAUD_API_URL: http://fraud-api:8000
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+    ports:
+      - "8501:8501"
+
 networks:
   default:
     name: fraud_network

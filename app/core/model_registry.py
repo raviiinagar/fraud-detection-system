@@ -53,7 +53,7 @@ class ModelRegistry:
         with open(settings.FEATURE_COLUMNS_PATH, "r") as f:
             self.feature_columns = json.load(f)
 
-        logger.info("✅ Loaded trained models from disk")
+        logger.info(" Loaded trained models from disk")
 
     def _load_demo_models(self):
         """
@@ -70,14 +70,14 @@ class ModelRegistry:
         # Generate minimal synthetic training data
         np.random.seed(42)
         n_samples = 500
-        X = np.random.randn(n_samples, n_features)
+        X = pd.DataFrame(np.random.randn(n_samples, n_features), columns=FEATURE_COLUMNS)
         # Simulate fraud patterns: high amount_ratio, balance mismatch
         y = np.zeros(n_samples)
-        y[X[:, 9] > 1.5] = 1   # high amount_to_orig_balance_ratio → fraud
-        y[X[:, 20] > 1.0] = 1  # suspicious_pattern → fraud
+        y[X.iloc[:, 9] > 1.5] = 1   # high amount_to_orig_balance_ratio → fraud
+        y[X.iloc[:, 20] > 1.0] = 1  # suspicious_pattern → fraud
 
         self.scaler = StandardScaler()
-        X_scaled = self.scaler.fit_transform(X)
+        X_scaled = pd.DataFrame(self.scaler.fit_transform(X), columns=FEATURE_COLUMNS)
 
         # Random Forest
         self.rf_model = RandomForestClassifier(
@@ -99,7 +99,7 @@ class ModelRegistry:
         )
         self.if_model.fit(X_scaled)
 
-        logger.info("✅ Demo models initialized (train real models using scripts/train_models.py)")
+        logger.info(" Demo models initialized (train real models using scripts/train_models.py)")
 
     def predict(self, feature_df: pd.DataFrame) -> Dict[str, Any]:
         """
