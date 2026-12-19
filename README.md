@@ -7,7 +7,7 @@
 ![Docker](https://img.shields.io/badge/Docker-Compose-blue)
 ![Tests](https://img.shields.io/badge/Tests-20%20passing-brightgreen)
 
-A production-grade, real-time fraud detection pipeline trained on **6.3 million** real financial transactions. Detects fraudulent transactions in **<100ms** using an ensemble of 3 ML models, served via FastAPI with Apache Kafka streaming integration and SHAP-based explainability.
+A production-grade, real-time fraud detection pipeline trained on **6.3 million** simulated financial transactions. Detects fraudulent transactions in **<100ms** using an ensemble of 3 ML models, served via FastAPI with Apache Kafka streaming integration and SHAP-based explainability.
 
 ---
 
@@ -89,7 +89,7 @@ Bank/Client
 
 ## 📈 Model Performance
 
-Trained on **PaySim dataset** — 6,362,620 real financial transactions (Kaggle)
+Trained on **PaySim dataset** — 6,362,620 simulated financial transactions (Kaggle)
 
 | Model | AUC-ROC | Avg Precision |
 |-------|---------|---------------|
@@ -123,7 +123,7 @@ cp .env.example .env
 
 ### 2. Train Models
 ```bash
-# Option A: Real PaySim data (recommended)
+# Option A: PaySim simulated data (recommended)
 # Download from: https://www.kaggle.com/datasets/ealaxi/paysim1
 python scripts/train_models.py --data data/PS_20174392719_1491204439457_log.csv
 
