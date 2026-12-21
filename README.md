@@ -152,7 +152,7 @@ uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ### 4. Start Kafka Streaming (optional)
 ```bash
 # Terminal 1 — Kafka
-docker-compose -f docker/docker-compose.yml up zookeeper kafka kafka-ui
+docker-compose -f docker/docker-compose.yml up kafka kafka-ui
 
 # Terminal 2 — Consumer (scores transactions)
 python kafka/consumer.py
@@ -307,7 +307,7 @@ fraud-detection-system/
 │   ├── ui_helpers.py              # Shared transaction form + risk badge
 │   └── config.py                  # Streamlit-side settings (API URL, Kafka servers)
 ├── docker/
-│   ├── docker-compose.yml         # Kafka + API + Consumer + UI
+│   ├── docker-compose.yml         # Kafka (KRaft) + Kafka UI + API + Consumer + Streamlit
 │   ├── Dockerfile                 # API container
 │   ├── Dockerfile.consumer        # Consumer container
 │   └── Dockerfile.streamlit       # Streamlit UI container

@@ -11,6 +11,8 @@ import logging
 import os
 import httpx
 from kafka import KafkaConsumer, KafkaProducer
+from kafka.admin import KafkaAdminClient, NewTopic
+from kafka.errors import TopicAlreadyExistsError
 from datetime import datetime
 
 logging.basicConfig(level=logging.INFO)
@@ -23,8 +25,23 @@ FRAUD_API_URL = os.getenv("FRAUD_API_URL", "http://localhost:8000/api/v1/predict
 CONSUMER_GROUP = "fraud-detection-service"
 
 
+def ensure_topics():
+    """Create both topics up front, so listeners do not miss the first alerts."""
+    admin = KafkaAdminClient(bootstrap_servers=KAFKA_SERVERS)
+    try:
+        for topic in (INPUT_TOPIC, ALERT_TOPIC):
+            try:
+                admin.create_topics([NewTopic(topic, num_partitions=1, replication_factor=1)])
+                logger.info(f"Created topic: {topic}")
+            except TopicAlreadyExistsError:
+                pass
+    finally:
+        admin.close()
+
+
 class FraudConsumer:
     def __init__(self):
+        ensure_topics()
         self.consumer = KafkaConsumer(
             INPUT_TOPIC,
             bootstrap_servers=KAFKA_SERVERS,
