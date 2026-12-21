@@ -8,7 +8,7 @@ Usage: python kafka/consumer.py
 
 import json
 import logging
-import asyncio
+import os
 import httpx
 from kafka import KafkaConsumer, KafkaProducer
 from datetime import datetime
@@ -16,10 +16,10 @@ from datetime import datetime
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-KAFKA_SERVERS = ["localhost:9092"]
+KAFKA_SERVERS = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092").split(",")
 INPUT_TOPIC = "transactions"
 ALERT_TOPIC = "fraud-alerts"
-FRAUD_API_URL = "http://localhost:8000/api/v1/predict"
+FRAUD_API_URL = os.getenv("FRAUD_API_URL", "http://localhost:8000/api/v1/predict")
 CONSUMER_GROUP = "fraud-detection-service"
 
 

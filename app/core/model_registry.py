@@ -22,16 +22,29 @@ class ModelRegistry:
         self.if_model = None
         self.scaler = None
         self.feature_columns = None
+        self.source = None  # "trained" or "demo"
         self._loaded = False
 
     def load_all_models(self):
-        """Load all models from disk. Falls back to demo models if not found."""
+        """
+        Load the trained models from disk.
+        If they are missing, stop with a clear error unless ALLOW_DEMO_MODELS is set.
+        """
+        from app.core.config import settings
+
         try:
             self._load_from_disk()
-        except Exception as e:
-            logger.warning(f"Could not load trained models: {e}")
-            logger.info("Loading demo models for development...")
+            self.source = "trained"
+        except FileNotFoundError as e:
+            if not settings.ALLOW_DEMO_MODELS:
+                raise RuntimeError(
+                    f"Trained model file not found: {e.filename}. "
+                    "Run scripts/train_models.py first, or set ALLOW_DEMO_MODELS=true "
+                    "to start with random demo models that cannot detect fraud."
+                ) from e
+            logger.warning("DEMO MODELS IN USE: scores are meaningless. Train real models first.")
             self._load_demo_models()
+            self.source = "demo"
         self._loaded = True
 
     def _load_from_disk(self):
@@ -40,6 +53,8 @@ class ModelRegistry:
 
         with open(settings.RF_MODEL_PATH, "rb") as f:
             self.rf_model = pickle.load(f)
+        # One row at a time: starting a thread pool costs more than it saves
+        self.rf_model.n_jobs = 1
 
         with open(settings.XGB_MODEL_PATH, "rb") as f:
             self.xgb_model = pickle.load(f)
@@ -101,11 +116,8 @@ class ModelRegistry:
 
         logger.info(" Demo models initialized (train real models using scripts/train_models.py)")
 
-    def predict(self, feature_df: pd.DataFrame) -> Dict[str, Any]:
-        """
-        Run all models and return ensemble prediction.
-        Returns fraud scores from all models + ensemble score.
-        """
+    def score(self, feature_df: pd.DataFrame) -> Dict[str, np.ndarray]:
+        """Score every row with each model and the weighted ensemble."""
         if not self._loaded:
             raise RuntimeError("Models not loaded. Call load_all_models() first.")
 
@@ -115,13 +127,13 @@ class ModelRegistry:
         X_scaled = pd.DataFrame(X_scaled, columns=self.feature_columns)
 
         # Random Forest
-        rf_proba = self.rf_model.predict_proba(X_scaled)[0][1]
+        rf_proba = self.rf_model.predict_proba(X_scaled)[:, 1]
 
         # XGBoost
-        xgb_proba = self.xgb_model.predict_proba(X_scaled)[0][1]
+        xgb_proba = self.xgb_model.predict_proba(X_scaled)[:, 1]
 
         # Isolation Forest (convert anomaly score to probability)
-        if_score = self.if_model.decision_function(X_scaled)[0]
+        if_score = self.if_model.decision_function(X_scaled)
         if_proba = self._isolation_forest_to_proba(if_score)
 
         # Weighted ensemble
@@ -133,17 +145,24 @@ class ModelRegistry:
         )
 
         return {
-            "rf_score": float(rf_proba),
-            "xgb_score": float(xgb_proba),
-            "if_score": float(if_proba),
-            "ensemble_score": float(ensemble_score),
-            "is_fraud": ensemble_score >= settings.ENSEMBLE_FRAUD_THRESHOLD
+            "rf_score": rf_proba,
+            "xgb_score": xgb_proba,
+            "if_score": if_proba,
+            "ensemble_score": ensemble_score
         }
 
-    def _isolation_forest_to_proba(self, decision_score: float) -> float:
+    def predict(self, feature_df: pd.DataFrame) -> Dict[str, Any]:
+        """Score a single transaction and return the scores plus the fraud verdict."""
+        from app.core.config import settings
+
+        result = {name: float(values[0]) for name, values in self.score(feature_df).items()}
+        result["is_fraud"] = result["ensemble_score"] >= settings.ENSEMBLE_FRAUD_THRESHOLD
+        return result
+
+    def _isolation_forest_to_proba(self, decision_score):
         """
         Convert Isolation Forest decision score to [0, 1] fraud probability.
         Negative scores indicate anomalies.
         """
         # Sigmoid transform: lower decision scores → higher fraud probability
-        return float(1 / (1 + np.exp(5 * decision_score)))
+        return 1 / (1 + np.exp(5 * decision_score))

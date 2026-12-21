@@ -2,13 +2,16 @@
 Test Suite for Fraud Detection API
 Run: pytest tests/ -v
 """
+import importlib.util
+from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
-from unittest.mock import MagicMock, patch
 
 from app.main import app
 from app.core.feature_engineering import FeatureEngineer
 from app.core.model_registry import ModelRegistry
+from conftest import use_models_in
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -16,10 +19,12 @@ from app.core.model_registry import ModelRegistry
 # ─────────────────────────────────────────────────────────────────────────────
 
 @pytest.fixture(scope="module")
-def client():
-    """Create test client with demo models."""
-    with TestClient(app) as c:
-        yield c
+def client(trained_model_dir):
+    """Test client running on small models trained by scripts/train_models.py."""
+    with pytest.MonkeyPatch.context() as mp:
+        use_models_in(trained_model_dir, mp)
+        with TestClient(app) as c:
+            yield c
 
 
 @pytest.fixture
@@ -81,6 +86,16 @@ class TestFeatureEngineering:
         assert indicators["large_balance_drain"] is True
         assert indicators["unusual_transaction_type"] is True
 
+    def test_normal_deposit_is_not_a_balance_mismatch(self):
+        deposit = {
+            "transaction_type": "CASH_IN", "amount": 500.0,
+            "old_balance_orig": 1000.0, "new_balance_orig": 1500.0,
+            "old_balance_dest": 5000.0, "new_balance_dest": 4500.0,
+        }
+        assert self.fe.get_fraud_indicators(deposit)["balance_mismatch"] is False
+        deposit["new_balance_orig"] = 1000.0  # money never arrived
+        assert self.fe.get_fraud_indicators(deposit)["balance_mismatch"] is True
+
     def test_amount_log_transform(self, legitimate_transaction):
         import numpy as np
         df = self.fe.transform(legitimate_transaction)
@@ -97,7 +112,8 @@ class TestAPIEndpoints:
         response = client.get("/health")
         assert response.status_code == 200
         data = response.json()
-        assert data["status"] in ("healthy", "degraded")
+        assert data["status"] == "healthy"
+        assert data["model_source"] == "trained"
         assert "timestamp" in data
 
     def test_root_endpoint(self, client):
@@ -139,9 +155,21 @@ class TestAPIEndpoints:
     def test_predict_fraudulent_transaction(self, client, fraudulent_transaction):
         response = client.post("/api/v1/predict", json=fraudulent_transaction)
         assert response.status_code == 200
-        # Fraud score should be elevated for known fraud pattern
         data = response.json()
-        assert data["ensemble_fraud_score"] >= 0.0  # Just verify it runs
+        assert data["is_fraud"] is True
+        assert data["risk_level"] in ("HIGH", "CRITICAL")
+
+    def test_legitimate_transaction_is_not_flagged(self, client, legitimate_transaction):
+        data = client.post("/api/v1/predict", json=legitimate_transaction).json()
+        assert data["is_fraud"] is False
+        assert data["risk_level"] == "LOW"
+
+    def test_explain_returns_top_features(self, client, fraudulent_transaction):
+        response = client.post("/api/v1/explain?top_n=3", json=fraudulent_transaction)
+        assert response.status_code == 200
+        explanation = response.json()["explanation"]
+        assert len(explanation["top_features"]) == 3
+        assert explanation["fraud_drivers"]
 
     def test_batch_predict(self, client, legitimate_transaction, fraudulent_transaction):
         response = client.post("/api/v1/predict/batch", json={
@@ -232,3 +260,33 @@ class TestEdgeCases:
             }
             response = client.post("/api/v1/predict", json=payload)
             assert response.status_code == 200, f"Failed for type: {tx_type}"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# STARTUP AND CONFIGURATION
+# ─────────────────────────────────────────────────────────────────────────────
+
+class TestStartup:
+    def test_missing_models_stop_startup(self, tmp_path, monkeypatch):
+        use_models_in(tmp_path, monkeypatch)
+        with pytest.raises(RuntimeError, match="train_models.py"):
+            ModelRegistry().load_all_models()
+
+    def test_demo_models_are_opt_in_and_reported(self, tmp_path, monkeypatch):
+        use_models_in(tmp_path, monkeypatch, allow_demo=True)
+        with TestClient(app) as c:
+            data = c.get("/health").json()
+        assert data["status"] == "degraded"
+        assert data["model_source"] == "demo"
+
+    @pytest.mark.parametrize("script", ["consumer.py", "producer.py"])
+    def test_kafka_scripts_read_servers_from_environment(self, script, monkeypatch):
+        monkeypatch.setenv("KAFKA_BOOTSTRAP_SERVERS", "kafka:29092")
+        monkeypatch.setenv("FRAUD_API_URL", "http://fraud-api:8000/api/v1/predict")
+        path = Path(__file__).resolve().parent.parent / "kafka" / script
+        spec = importlib.util.spec_from_file_location("kafka_script", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        assert module.KAFKA_SERVERS == ["kafka:29092"]
+        if script == "consumer.py":
+            assert module.FRAUD_API_URL == "http://fraud-api:8000/api/v1/predict"

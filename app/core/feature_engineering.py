@@ -116,10 +116,12 @@ class FeatureEngineer:
         old_bal_dest = float(transaction["old_balance_dest"])
         new_bal_dest = float(transaction["new_balance_dest"])
         tx_type = transaction["transaction_type"]
+        # A deposit adds to the sender's balance; every other type takes away from it
+        expected_change = -amount if tx_type == "CASH_IN" else amount
 
         return {
             "high_amount": amount > 100_000,
-            "balance_mismatch": abs((old_bal_orig - new_bal_orig) - amount) > 1.0,
+            "balance_mismatch": abs((old_bal_orig - new_bal_orig) - expected_change) > 1.0,
             "unusual_transaction_type": tx_type in ("TRANSFER", "CASH_OUT"),
             "zero_destination_balance": new_bal_dest == 0 and old_bal_dest > 0,
             "large_balance_drain": (

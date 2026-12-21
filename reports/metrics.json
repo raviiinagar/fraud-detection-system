@@ -1,0 +1,54 @@
+{
+  "test_rows": 1272521,
+  "test_fraud": 1639,
+  "threshold": 0.5,
+  "models": {
+    "rf": {
+      "auc_roc": 0.9991,
+      "avg_precision": 0.9979,
+      "fraud_caught": 1635,
+      "fraud_missed": 4,
+      "false_alarms": 129,
+      "recall": 0.9976,
+      "precision": 0.9269
+    },
+    "xgb": {
+      "auc_roc": 0.9997,
+      "avg_precision": 0.9904,
+      "fraud_caught": 1635,
+      "fraud_missed": 4,
+      "false_alarms": 349,
+      "recall": 0.9976,
+      "precision": 0.8241
+    },
+    "if": {
+      "auc_roc": 0.9289,
+      "avg_precision": 0.0382,
+      "fraud_caught": 150,
+      "fraud_missed": 1489,
+      "false_alarms": 1604,
+      "recall": 0.0915,
+      "precision": 0.0855
+    },
+    "ensemble": {
+      "auc_roc": 0.9991,
+      "avg_precision": 0.998,
+      "fraud_caught": 1635,
+      "fraud_missed": 4,
+      "false_alarms": 110,
+      "recall": 0.9976,
+      "precision": 0.937
+    }
+  },
+  "one_rule_baseline": {
+    "fraud_caught": 1606,
+    "fraud_missed": 33,
+    "false_alarms": 0,
+    "recall": 0.9799,
+    "precision": 1.0
+  },
+  "latency_ms_single_transaction": {
+    "median": 49.4,
+    "p95": 68.9
+  }
+}

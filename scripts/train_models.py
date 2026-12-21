@@ -21,15 +21,13 @@ import numpy as np
 import pandas as pd
 from sklearn.ensemble import RandomForestClassifier, IsolationForest
 from sklearn.preprocessing import StandardScaler
-from sklearn.model_selection import train_test_split, StratifiedKFold
+from sklearn.model_selection import train_test_split
 from sklearn.metrics import (
-    classification_report, confusion_matrix,
-    roc_auc_score, average_precision_score,
-    precision_recall_curve
+    classification_report,
+    roc_auc_score, average_precision_score
 )
 from imblearn.over_sampling import SMOTE
 import xgboost as xgb
-import matplotlib.pyplot as plt
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger(__name__)
@@ -41,21 +39,25 @@ OUTPUT_DIR = "models/trained"
 # DATA LOADING
 # ─────────────────────────────────────────────────────────────────────────────
 
+# PaySim column names -> our schema
+PAYSIM_COLUMNS = {
+    "type": "transaction_type",
+    "amount": "amount",
+    "oldbalanceOrg": "old_balance_orig",
+    "newbalanceOrig": "new_balance_orig",
+    "oldbalanceDest": "old_balance_dest",
+    "newbalanceDest": "new_balance_dest",
+    "isFraud": "is_fraud"
+}
+
+
 def load_paysim(filepath: str) -> pd.DataFrame:
     """Load and preprocess PaySim dataset."""
     df = pd.read_csv(filepath)
     logger.info(f"Loaded {len(df):,} rows from {filepath}")
 
     # Rename columns to our schema
-    df = df.rename(columns={
-        "type": "transaction_type",
-        "amount": "amount",
-        "oldbalanceOrg": "old_balance_orig",
-        "newbalanceOrig": "new_balance_orig",
-        "oldbalanceDest": "old_balance_dest",
-        "newbalanceDest": "new_balance_dest",
-        "isFraud": "is_fraud"
-    })
+    df = df.rename(columns=PAYSIM_COLUMNS)
 
     # Drop columns we don't need
     df = df.drop(columns=["step", "nameOrig", "nameDest", "isFlaggedFraud"], errors="ignore")
@@ -173,7 +175,36 @@ def engineer_features(df: pd.DataFrame) -> pd.DataFrame:
 # TRAINING
 # ─────────────────────────────────────────────────────────────────────────────
 
-def train_and_evaluate(df: pd.DataFrame):
+def split_train_test(y: np.ndarray):
+    """Row positions for an 80/20 split. Random and stratified by class, not by time."""
+    return train_test_split(np.arange(len(y)), test_size=0.2, random_state=42, stratify=y)
+
+
+def split_fit_val(y_train: np.ndarray):
+    """Hold out 10% of the training rows so early stopping never sees the test set."""
+    return train_test_split(np.arange(len(y_train)), test_size=0.1, random_state=42, stratify=y_train)
+
+
+def train_xgboost(X_fit, y_fit, X_val, y_val) -> xgb.XGBClassifier:
+    """Train XGBoost, choosing the number of trees on the validation rows."""
+    fraud_ratio = (y_fit == 0).sum() / (y_fit == 1).sum()
+    model = xgb.XGBClassifier(
+        n_estimators=500,
+        max_depth=6,
+        learning_rate=0.05,
+        subsample=0.8,
+        colsample_bytree=0.8,
+        scale_pos_weight=fraud_ratio,
+        eval_metric="aucpr",
+        early_stopping_rounds=20,
+        random_state=42,
+        verbosity=0
+    )
+    model.fit(X_fit, y_fit, eval_set=[(X_val, y_val)], verbose=False)
+    return model
+
+
+def train_and_evaluate(df: pd.DataFrame, output_dir: str = OUTPUT_DIR):
     """Full training pipeline."""
     logger.info("=" * 60)
     logger.info("Starting Model Training Pipeline")
@@ -187,10 +218,9 @@ def train_and_evaluate(df: pd.DataFrame):
     logger.info(f"Features: {len(feature_columns)}")
     logger.info(f"Class distribution: {int(y.sum())} fraud / {int((y == 0).sum())} legit")
 
-    # Train/test split (temporal split for realism)
-    X_train, X_test, y_train, y_test = train_test_split(
-        X, y, test_size=0.2, random_state=42, stratify=y
-    )
+    train_rows, test_rows = split_train_test(y)
+    X_train, X_test = X.iloc[train_rows], X.iloc[test_rows]
+    y_train, y_test = y[train_rows], y[test_rows]
 
     # Scale
     scaler = StandardScaler()
@@ -218,23 +248,10 @@ def train_and_evaluate(df: pd.DataFrame):
 
     # ── XGBoost ────────────────────────────────────────────────────────────
     logger.info("\n📊 Training XGBoost...")
-    fraud_ratio = (y_train == 0).sum() / (y_train == 1).sum()
-    xgb_model = xgb.XGBClassifier(
-        n_estimators=500,
-        max_depth=6,
-        learning_rate=0.05,
-        subsample=0.8,
-        colsample_bytree=0.8,
-        scale_pos_weight=fraud_ratio,
-        eval_metric="aucpr",
-        early_stopping_rounds=20,
-        random_state=42,
-        verbosity=0
-    )
-    xgb_model.fit(
-        X_train_scaled, y_train,
-        eval_set=[(X_test_scaled, y_test)],
-        verbose=False
+    fit_rows, val_rows = split_fit_val(y_train)
+    xgb_model = train_xgboost(
+        X_train_scaled.iloc[fit_rows], y_train[fit_rows],
+        X_train_scaled.iloc[val_rows], y_train[val_rows]
     )
     evaluate_model(xgb_model, X_test_scaled, y_test, "XGBoost")
 
@@ -250,10 +267,11 @@ def train_and_evaluate(df: pd.DataFrame):
     logger.info("Isolation Forest trained.")
 
     # ── Save models ────────────────────────────────────────────────────────
-    os.makedirs(OUTPUT_DIR, exist_ok=True)
-    save_models(rf_model, xgb_model, if_model, scaler, feature_columns)
+    os.makedirs(output_dir, exist_ok=True)
+    save_models(rf_model, xgb_model, if_model, scaler, feature_columns, output_dir)
 
     logger.info("\n✅ All models trained and saved!")
+    logger.info("Run scripts/evaluate_models.py to score the full ensemble on the test split.")
     return rf_model, xgb_model, if_model, scaler
 
 
@@ -273,19 +291,19 @@ def evaluate_model(model, X_test, y_test, name: str):
     logger.info(f"\n{classification_report(y_test, y_pred, target_names=['Legit','Fraud'])}")
 
 
-def save_models(rf, xgb_model, if_model, scaler, feature_columns):
+def save_models(rf, xgb_model, if_model, scaler, feature_columns, output_dir: str = OUTPUT_DIR):
     """Serialize all models and metadata."""
-    with open(f"{OUTPUT_DIR}/random_forest.pkl", "wb") as f:
+    with open(f"{output_dir}/random_forest.pkl", "wb") as f:
         pickle.dump(rf, f)
-    with open(f"{OUTPUT_DIR}/xgboost.pkl", "wb") as f:
+    with open(f"{output_dir}/xgboost.pkl", "wb") as f:
         pickle.dump(xgb_model, f)
-    with open(f"{OUTPUT_DIR}/isolation_forest.pkl", "wb") as f:
+    with open(f"{output_dir}/isolation_forest.pkl", "wb") as f:
         pickle.dump(if_model, f)
-    with open(f"{OUTPUT_DIR}/scaler.pkl", "wb") as f:
+    with open(f"{output_dir}/scaler.pkl", "wb") as f:
         pickle.dump(scaler, f)
-    with open(f"{OUTPUT_DIR}/feature_columns.json", "w") as f:
+    with open(f"{output_dir}/feature_columns.json", "w") as f:
         json.dump(feature_columns, f)
-    logger.info(f"Models saved to {OUTPUT_DIR}/")
+    logger.info(f"Models saved to {output_dir}/")
 
 
 # ─────────────────────────────────────────────────────────────────────────────

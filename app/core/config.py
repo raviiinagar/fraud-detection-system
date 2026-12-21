@@ -13,6 +13,8 @@ class Settings(BaseSettings):
 
     # Model Paths
     MODEL_DIR: str = "models/trained"
+    # Demo models are fitted on random numbers and cannot detect fraud. Development only.
+    ALLOW_DEMO_MODELS: bool = False
     RF_MODEL_PATH: str = "models/trained/random_forest.pkl"
     XGB_MODEL_PATH: str = "models/trained/xgboost.pkl"
     IF_MODEL_PATH: str = "models/trained/isolation_forest.pkl"

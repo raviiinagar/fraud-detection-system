@@ -5,9 +5,9 @@
 ![XGBoost](https://img.shields.io/badge/XGBoost-2.1-orange)
 ![Kafka](https://img.shields.io/badge/Apache%20Kafka-7.5-red)
 ![Docker](https://img.shields.io/badge/Docker-Compose-blue)
-![Tests](https://img.shields.io/badge/Tests-20%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/Tests-27%20passing-brightgreen)
 
-A production-grade, real-time fraud detection pipeline trained on **6.3 million** simulated financial transactions. Detects fraudulent transactions in **<100ms** using an ensemble of 3 ML models, served via FastAPI with Apache Kafka streaming integration and SHAP-based explainability.
+A real-time fraud detection pipeline trained on **6.3 million** simulated financial transactions. It scores a transaction in about **49 ms** (median, on a laptop) with an ensemble of 3 ML models, served via FastAPI with Apache Kafka streaming integration and SHAP-based explainability. See [Limitations](#️-limitations) for what the numbers do and do not show.
 
 ---
 
@@ -28,14 +28,14 @@ curl -X POST http://localhost:8000/api/v1/predict \
   }'
 ```
 
-**Response:**
+**Response** (shortened):
 ```json
 {
   "is_fraud": true,
-  "risk_level": "CRITICAL",
-  "ensemble_fraud_score": 0.89,
-  "recommendation": "🛑 Block transaction immediately and notify customer.",
-  "processing_time_ms": 45.2
+  "risk_level": "HIGH",
+  "ensemble_fraud_score": 0.6577,
+  "recommendation": "🚨 High fraud risk. Recommend step-up authentication or manual review.",
+  "processing_time_ms": 42.19
 }
 ```
 
@@ -53,7 +53,7 @@ Bank/Client
        │
        ▼
 ┌─────────────────────┐
-│  Feature Engineering │  22 features from 7 raw fields
+│  Feature Engineering │  22 features from 6 raw fields
 └──────────┬──────────┘
            │
            ▼
@@ -78,11 +78,11 @@ Bank/Client
 | Feature | Details |
 |---------|---------|
 | 🤖 **ML Ensemble** | Random Forest + XGBoost + Isolation Forest weighted average |
-| ⚡ **Real-time** | <100ms inference latency per transaction |
+| ⚡ **Real-time** | ~49 ms median, 69 ms p95 per transaction inside the service |
 | 🔍 **SHAP Explainability** | Why was this transaction flagged? Top 5 feature impacts |
 | 📡 **Kafka Streaming** | Live transaction stream processing at 1-3 tx/sec |
 | 🐳 **Docker** | One-command full stack deployment |
-| 🧪 **Tested** | 20 pytest tests — features, API endpoints, edge cases |
+| 🧪 **Tested** | 27 pytest tests — features, API endpoints, edge cases, startup |
 | 📊 **22 Features** | Balance mismatch, account drain, suspicious patterns & more |
 
 ---
@@ -91,14 +91,20 @@ Bank/Client
 
 Trained on **PaySim dataset** — 6,362,620 simulated financial transactions (Kaggle)
 
-| Model | AUC-ROC | Avg Precision |
-|-------|---------|---------------|
-| Random Forest | **0.9998** | **0.9991** |
-| XGBoost | **0.9999** | **0.9996** |
-| Isolation Forest | Unsupervised | — |
-| **Ensemble** | **0.9999** | **0.9997** |
+Results on a held-out 20% test split (1,272,521 rows, 1,639 frauds), at threshold 0.5:
 
-> Fraud rate in dataset: 0.13% — handled with SMOTE oversampling
+| Model | AUC-ROC | Avg Precision | Fraud caught | False alarms |
+|-------|---------|---------------|--------------|--------------|
+| Random Forest | 0.9991 | 0.9979 | 1,635 / 1,639 | 129 |
+| XGBoost | 0.9997 | 0.9904 | 1,635 / 1,639 | 349 |
+| Isolation Forest (unsupervised) | 0.9289 | 0.0382 | 150 / 1,639 | 1,604 |
+| **Ensemble** | 0.9991 | 0.9980 | 1,635 / 1,639 | 110 |
+| One-rule baseline* | — | — | 1,606 / 1,639 | 0 |
+
+\* Flag a `TRANSFER` or `CASH_OUT` that moves exactly the sender's whole balance.
+
+Fraud rate in the dataset is 0.13%. Random Forest is trained with SMOTE oversampling and XGBoost with `scale_pos_weight`.
+Reproduce the table with `scripts/evaluate_models.py`, which writes [reports/metrics.json](reports/metrics.json).
 
 ---
 
@@ -129,7 +135,13 @@ python scripts/train_models.py --data data/PS_20174392719_1491204439457_log.csv
 
 # Option B: Synthetic data (quick start)
 python scripts/train_models.py --synthetic --samples 100000
+
+# Score the saved models on the PaySim test split
+python scripts/evaluate_models.py --data data/PS_20174392719_1491204439457_log.csv
 ```
+
+The API does not start without trained models. For UI work only, set `ALLOW_DEMO_MODELS=true`:
+it then serves models fitted on random numbers, which **cannot detect fraud**, and `/health` reports `degraded`.
 
 ### 3. Start API
 ```bash
@@ -152,6 +164,7 @@ python kafka/producer.py
 ```
 
 ### 5. Full Docker Deploy
+Train the models first (step 2). The API container reads them from `models/trained/`.
 ```bash
 docker-compose -f docker/docker-compose.yml up --build
 ```
@@ -190,16 +203,24 @@ docker-compose -f docker/docker-compose.yml up --build fraud-ui
 ```
 
 ### `POST /api/v1/explain` — SHAP Explainability
-Returns fraud prediction **plus** top 5 features driving the decision:
+Returns fraud prediction **plus** the top 5 features driving the decision (first two shown):
 ```json
 {
   "is_fraud": true,
   "explanation": {
     "top_features": [
-      {"feature": "suspicious_pattern", "shap_value": 0.42, "direction": "↑ fraud"},
-      {"feature": "orig_account_drained", "shap_value": 0.31, "direction": "↑ fraud"}
+      {
+        "feature": "orig_balance_mismatch",
+        "shap_value": 0.8231,
+        "direction": "↑ fraud"
+      },
+      {
+        "feature": "orig_account_drained",
+        "shap_value": 0.5948,
+        "direction": "↑ fraud"
+      }
     ],
-    "explanation_summary": "Primary fraud signal: TRANSFER with account fully drained."
+    "explanation_summary": "Primary fraud signal: Sender balance change doesn't match amount. Supported by 2 additional suspicious indicator(s)."
   }
 }
 ```
@@ -212,7 +233,7 @@ Returns fraud prediction **plus** top 5 features driving the decision:
 
 ## 🔬 Feature Engineering
 
-22 features computed at inference time from 7 raw fields — no historical lookups needed:
+22 features computed at inference time from 6 raw fields — no historical lookups needed:
 
 | Category | Features |
 |----------|---------|
@@ -228,7 +249,7 @@ Returns fraud prediction **plus** top 5 features driving the decision:
 ## 🧪 Running Tests
 
 ```bash
-# Run all 20 tests
+# Run all 27 tests
 pytest tests/ -v
 
 # With coverage report
@@ -236,8 +257,10 @@ pytest tests/ --cov=app --cov-report=html
 ```
 
 ```
-✅ 20 passed — Feature Engineering (7) + API Endpoints (10) + Edge Cases (3)
+✅ 27 passed — Feature Engineering (8) + API Endpoints (12) + Edge Cases (3) + Startup (4)
 ```
+
+The tests train small models on synthetic data with the real training script, so they need no dataset.
 
 ---
 
@@ -264,9 +287,13 @@ fraud-detection-system/
 │   ├── producer.py                # Simulates transaction stream
 │   └── consumer.py                # Scores stream, publishes alerts
 ├── scripts/
-│   └── train_models.py            # Full training pipeline
+│   ├── train_models.py            # Full training pipeline
+│   └── evaluate_models.py         # Test-split metrics -> reports/metrics.json
+├── reports/
+│   └── metrics.json               # Source of the numbers in this README
 ├── tests/
-│   └── test_api.py                # 20 pytest tests
+│   ├── conftest.py                # Trains small models for the tests
+│   └── test_api.py                # 27 pytest tests
 ├── streamlit_app/                 # Optional UI — HTTP client of the API
 │   ├── Home.py                    # Multipage app entry point
 │   ├── pages/
@@ -287,6 +314,17 @@ fraud-detection-system/
 ├── requirements.txt
 └── requirements-streamlit.txt     # streamlit, plotly (installed alongside requirements.txt)
 ```
+
+---
+
+## ⚠️ Limitations
+
+- **PaySim is a simulator, and its fraud is easy.** A one-line rule catches 1,606 of 1,639 test frauds with 0 false alarms. The ensemble finds 29 more, at the cost of 110 false alarms. Expect much lower scores on real bank data.
+- **The balance columns are a shortcut.** PaySim cancels the transactions it marks as fraud, which leaves a visible trace in the balance fields. Most of the features here use those fields.
+- **Easy to evade.** The models learned "account emptied to exactly zero". Leaving a small balance behind drops the score sharply.
+- **Random split, not time-based.** The split is stratified by class. A stricter test would train on earlier transactions and test on later ones.
+- **Isolation Forest adds little.** On its own it catches 150 of 1,639 frauds. The ensemble weights are hand-picked, not learned.
+- **Not production-ready.** There is no authentication, rate limiting or drift monitoring, and the Kafka consumer drops a transaction if the API call fails.
 
 ---
 
@@ -313,4 +351,4 @@ fraud-detection-system/
 
 ---
 
-*Built as a portfolio project demonstrating production ML engineering skills.*
+*Built as a portfolio project: an end-to-end ML service, from training to streaming.*

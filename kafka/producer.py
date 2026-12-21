@@ -5,6 +5,7 @@ Usage: python kafka/producer.py
 """
 
 import json
+import os
 import time
 import random
 import uuid
@@ -16,7 +17,7 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 KAFKA_TOPIC = "transactions"
-KAFKA_SERVERS = ["localhost:9092"]
+KAFKA_SERVERS = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092").split(",")
 
 TRANSACTION_TYPES = ["PAYMENT", "TRANSFER", "CASH_OUT", "CASH_IN", "DEBIT"]
 TX_TYPE_WEIGHTS = [0.35, 0.25, 0.20, 0.15, 0.05]
